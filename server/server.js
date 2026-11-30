@@ -3,6 +3,9 @@ const express = require("express");
 const cors = require("cors");
 require("dotenv").config();
 
+// Import database connection
+const connectDB = require("./config/db");
+
 // Create Express application
 const app = express();
 
@@ -30,8 +33,14 @@ app.get("/api/health", (req, res) => {
     });
 });
 
-// Start server
-app.listen(PORT, () => {
-    console.log(`🚀 Server running on port ${PORT}`);
-    console.log(`🌐 URL: http://localhost:${PORT}`);
-});
+// Start server after database connection
+const startServer = async() => {
+    await connectDB();
+
+    app.listen(PORT, () => {
+        console.log(`Server running on port ${PORT}`);
+        console.log(`URL: http://localhost:${PORT}`);
+    });
+};
+
+startServer();
