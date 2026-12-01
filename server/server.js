@@ -6,6 +6,9 @@ require("dotenv").config();
 // Import database connection
 const connectDB = require("./config/db");
 
+// Import routes
+const healthRoutes = require("./routes/health.routes");
+
 // Create Express application
 const app = express();
 
@@ -16,7 +19,7 @@ app.use(express.json());
 // Port configuration
 const PORT = process.env.PORT || 5000;
 
-// Basic health-check route
+// Root route
 app.get("/", (req, res) => {
     res.status(200).json({
         success: true,
@@ -24,14 +27,8 @@ app.get("/", (req, res) => {
     });
 });
 
-// Health-check API
-app.get("/api/health", (req, res) => {
-    res.status(200).json({
-        success: true,
-        status: "Server is healthy",
-        timestamp: new Date(),
-    });
-});
+// Health check route
+app.use("/api/health", healthRoutes);
 
 // Start server after database connection
 const startServer = async() => {
