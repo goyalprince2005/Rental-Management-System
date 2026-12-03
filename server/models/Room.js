@@ -21,6 +21,7 @@ const roomSchema = new mongoose.Schema({
     rent: {
         type: Number,
         required: true,
+        min: [0, "Rent cannot be negative"],
     },
 
     status: {
@@ -36,6 +37,9 @@ const roomSchema = new mongoose.Schema({
 }, {
     timestamps: true,
 });
+
+// Prevent duplicate room numbers within the same property
+roomSchema.index({ property: 1, roomNumber: 1 }, { unique: true });
 
 const Room = mongoose.model("Room", roomSchema);
 
