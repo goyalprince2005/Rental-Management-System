@@ -21,6 +21,7 @@ const documentSchema = new mongoose.Schema({
         type: String,
         required: true,
         trim: true,
+        minlength: [2, "Document name must contain at least 2 characters"],
     },
 
     documentType: {
@@ -38,6 +39,18 @@ const documentSchema = new mongoose.Schema({
     fileUrl: {
         type: String,
         required: true,
+        trim: true,
+        validate: {
+            validator: function(value) {
+                try {
+                    const url = new URL(value);
+                    return ["http:", "https:"].includes(url.protocol);
+                } catch {
+                    return false;
+                }
+            },
+            message: "Please provide a valid HTTP or HTTPS file URL",
+        },
     },
 
     fileType: {
@@ -52,6 +65,12 @@ const documentSchema = new mongoose.Schema({
 }, {
     timestamps: true,
 });
+
+// Improve tenant document queries
+documentSchema.index({ tenant: 1, createdAt: -1 });
+
+// Improve property document queries
+documentSchema.index({ property: 1, createdAt: -1 });
 
 const Document = mongoose.model("Document", documentSchema);
 
