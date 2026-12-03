@@ -26,16 +26,24 @@ const tenantSchema = new mongoose.Schema({
 
     moveOutDate: {
         type: Date,
+        validate: {
+            validator: function(value) {
+                return !value || value > this.moveInDate;
+            },
+            message: "Move-out date must be after move-in date",
+        },
     },
 
     securityDeposit: {
         type: Number,
         default: 0,
+        min: [0, "Security deposit cannot be negative"],
     },
 
     rentAmount: {
         type: Number,
         required: true,
+        min: [0, "Rent amount cannot be negative"],
     },
 
     status: {
@@ -45,6 +53,12 @@ const tenantSchema = new mongoose.Schema({
     },
 }, {
     timestamps: true,
+});
+
+// Only one active tenant can occupy a room
+tenantSchema.index({ room: 1 }, {
+    unique: true,
+    partialFilterExpression: { status: "active" },
 });
 
 const Tenant = mongoose.model("Tenant", tenantSchema);
