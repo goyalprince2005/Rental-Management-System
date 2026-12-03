@@ -23,12 +23,14 @@ const maintenanceSchema = new mongoose.Schema({
         type: String,
         required: true,
         trim: true,
+        minlength: [3, "Title must contain at least 3 characters"],
     },
 
     description: {
         type: String,
         required: true,
         trim: true,
+        minlength: [10, "Description must contain at least 10 characters"],
     },
 
     category: {
@@ -67,9 +69,29 @@ const maintenanceSchema = new mongoose.Schema({
 
     resolvedAt: {
         type: Date,
+        validate: {
+            validator: function(value) {
+                return !value || value <= new Date();
+            },
+            message: "Resolution date cannot be in the future",
+        },
     },
 }, {
     timestamps: true,
+});
+
+// Improve maintenance queries by tenant and status
+maintenanceSchema.index({
+    tenant: 1,
+    status: 1,
+    createdAt: -1,
+});
+
+// Improve owner-side property maintenance queries
+maintenanceSchema.index({
+    property: 1,
+    status: 1,
+    createdAt: -1,
 });
 
 const Maintenance = mongoose.model(
