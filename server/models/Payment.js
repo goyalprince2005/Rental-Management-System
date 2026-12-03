@@ -22,6 +22,7 @@ const paymentSchema = new mongoose.Schema({
     amount: {
         type: Number,
         required: true,
+        min: [0.01, "Payment amount must be greater than zero"],
     },
 
     paymentDate: {
@@ -32,6 +33,10 @@ const paymentSchema = new mongoose.Schema({
     paymentForMonth: {
         type: String,
         required: true,
+        match: [
+            /^\d{4}-(0[1-9]|1[0-2])$/,
+            "Payment month must be in YYYY-MM format",
+        ],
     },
 
     paymentMethod: {
@@ -53,6 +58,9 @@ const paymentSchema = new mongoose.Schema({
 }, {
     timestamps: true,
 });
+
+// Prevent duplicate payment records for the same tenant and month
+paymentSchema.index({ tenant: 1, paymentForMonth: 1 }, { unique: true });
 
 const Payment = mongoose.model("Payment", paymentSchema);
 
