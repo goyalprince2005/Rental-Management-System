@@ -7,22 +7,55 @@ const register = async(req, res) => {
     try {
         const { name, email, password, phone } = req.body;
 
+        // Validate input data types
+        if (
+            typeof name !== "string" ||
+            typeof email !== "string" ||
+            typeof password !== "string"
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid input data",
+            });
+        }
+
         // Check required fields
-        if (!name || !email || !password) {
+        if (!name.trim() || !email.trim() || !password) {
             return res.status(400).json({
                 success: false,
                 message: "Name, email and password are required",
             });
         }
 
-        // Normalize email
+        // Validate email format
         const normalizedEmail = email.trim().toLowerCase();
+
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+        if (!emailRegex.test(normalizedEmail)) {
+            return res.status(400).json({
+                success: false,
+                message: "Please provide a valid email address",
+            });
+        }
 
         // Validate password length
         if (password.length < 8) {
             return res.status(400).json({
                 success: false,
                 message: "Password must contain at least 8 characters",
+            });
+        }
+
+        // Validate optional phone
+        if (
+            phone !== undefined &&
+            phone !== null &&
+            typeof phone !== "string"
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid phone number",
             });
         }
 
@@ -46,7 +79,7 @@ const register = async(req, res) => {
             name: name.trim(),
             email: normalizedEmail,
             passwordHash,
-            phone,
+            phone: phone ? phone.trim() : undefined,
             role: "tenant",
         });
 
@@ -64,6 +97,14 @@ const register = async(req, res) => {
     } catch (error) {
         console.error("Registration error:", error.message);
 
+        // Handle duplicate email errors
+        if (error.code === 11000) {
+            return res.status(409).json({
+                success: false,
+                message: "Email already registered",
+            });
+        }
+
         return res.status(500).json({
             success: false,
             message: "Registration failed",
@@ -77,14 +118,37 @@ const login = async(req, res) => {
     try {
         const { email, password } = req.body;
 
-        if (!email || !password) {
+        // Validate input data types
+        if (
+            typeof email !== "string" ||
+            typeof password !== "string"
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid input data",
+            });
+        }
+
+        // Check required fields
+        if (!email.trim() || !password) {
             return res.status(400).json({
                 success: false,
                 message: "Email and password are required",
             });
         }
 
+        // Normalize email
         const normalizedEmail = email.trim().toLowerCase();
+
+        // Validate email format
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+        if (!emailRegex.test(normalizedEmail)) {
+            return res.status(400).json({
+                success: false,
+                message: "Please provide a valid email address",
+            });
+        }
 
         // Find user
         const user = await User.findOne({
@@ -116,7 +180,7 @@ const login = async(req, res) => {
             throw new Error("JWT_SECRET is not configured");
         }
 
-        // Generate token
+        // Generate JWT token
         const token = jwt.sign({
                 id: user._id,
                 role: user.role,
@@ -147,5 +211,6 @@ const login = async(req, res) => {
         });
     }
 };
+
 
 module.exports = { register, login };
