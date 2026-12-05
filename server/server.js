@@ -8,6 +8,7 @@ const connectDB = require("./config/db");
 
 // Import routes
 const healthRoutes = require("./routes/health.routes");
+const authRoutes = require("./routes/auth.routes");
 
 // Create Express application
 const app = express();
@@ -30,14 +31,22 @@ app.get("/", (req, res) => {
 // Health check route
 app.use("/api/health", healthRoutes);
 
+// Authentication routes
+app.use("/api/auth", authRoutes);
+
 // Start server after database connection
 const startServer = async() => {
-    await connectDB();
+    try {
+        await connectDB();
 
-    app.listen(PORT, () => {
-        console.log(`Server running on port ${PORT}`);
-        console.log(`URL: http://localhost:${PORT}`);
-    });
+        app.listen(PORT, () => {
+            console.log(`Server running on port ${PORT}`);
+            console.log(`URL: http://localhost:${PORT}`);
+        });
+    } catch (error) {
+        console.error("Server startup failed:", error.message);
+        process.exit(1);
+    }
 };
 
 startServer();
