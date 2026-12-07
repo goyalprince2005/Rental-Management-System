@@ -9,6 +9,7 @@ const connectDB = require("./config/db");
 // Import routes
 const healthRoutes = require("./routes/health.routes");
 const authRoutes = require("./routes/auth.routes");
+const propertyRoutes = require("./routes/property.routes");
 
 // Create Express application
 const app = express();
@@ -33,6 +34,9 @@ app.use("/api/health", healthRoutes);
 
 // Authentication routes
 app.use("/api/auth", authRoutes);
+
+// Property management routes
+app.use("/api/properties", propertyRoutes);
 
 // Start server after database connection
 const startServer = async() => {
