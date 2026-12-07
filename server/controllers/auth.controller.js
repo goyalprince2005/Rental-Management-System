@@ -27,9 +27,10 @@ const register = async(req, res) => {
             });
         }
 
-        // Validate email format
+        // Normalize email
         const normalizedEmail = email.trim().toLowerCase();
 
+        // Validate email format
         const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
         if (!emailRegex.test(normalizedEmail)) {
@@ -213,4 +214,42 @@ const login = async(req, res) => {
 };
 
 
-module.exports = { register, login };
+// Get currently logged-in user
+const getMe = async(req, res) => {
+    try {
+        // Get user ID from authenticated request
+        const user = await User.findById(req.user.id)
+            .select("-passwordHash");
+
+        // Check whether user exists
+        if (!user) {
+            return res.status(404).json({
+                success: false,
+                message: "User not found",
+            });
+        }
+
+        // Return authenticated user details
+        return res.status(200).json({
+            success: true,
+            message: "User profile fetched successfully",
+            user,
+        });
+
+    } catch (error) {
+        console.error("Get profile error:", error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch user profile",
+        });
+    }
+};
+
+
+// Export authentication controllers
+module.exports = {
+    register,
+    login,
+    getMe,
+};
