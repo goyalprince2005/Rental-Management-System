@@ -2,12 +2,21 @@ const User = require("../models/User");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 
-// Register a new tenant
+// Email validation
+const isValidEmail = (email) => {
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    return emailRegex.test(email);
+};
+
+// ============================================
+// REGISTER NEW TENANT
+// ============================================
+
 const register = async(req, res) => {
     try {
         const { name, email, password, phone } = req.body;
 
-        // Validate input data types
+        // Validate required input types
         if (
             typeof name !== "string" ||
             typeof email !== "string" ||
@@ -19,7 +28,7 @@ const register = async(req, res) => {
             });
         }
 
-        // Check required fields
+        // Validate required fields
         if (!name.trim() || !email.trim() || !password) {
             return res.status(400).json({
                 success: false,
@@ -31,9 +40,7 @@ const register = async(req, res) => {
         const normalizedEmail = email.trim().toLowerCase();
 
         // Validate email format
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-        if (!emailRegex.test(normalizedEmail)) {
+        if (!isValidEmail(normalizedEmail)) {
             return res.status(400).json({
                 success: false,
                 message: "Please provide a valid email address",
@@ -96,9 +103,8 @@ const register = async(req, res) => {
         });
 
     } catch (error) {
-        console.error("Registration error:", error.message);
+        console.error("REGISTRATION ERROR:", error);
 
-        // Handle duplicate email errors
         if (error.code === 11000) {
             return res.status(409).json({
                 success: false,
@@ -113,13 +119,15 @@ const register = async(req, res) => {
     }
 };
 
+// ============================================
+// LOGIN EXISTING USER
+// ============================================
 
-// Login existing user
 const login = async(req, res) => {
     try {
         const { email, password } = req.body;
 
-        // Validate input data types
+        // Validate input types
         if (
             typeof email !== "string" ||
             typeof password !== "string"
@@ -130,7 +138,7 @@ const login = async(req, res) => {
             });
         }
 
-        // Check required fields
+        // Validate required fields
         if (!email.trim() || !password) {
             return res.status(400).json({
                 success: false,
@@ -141,13 +149,20 @@ const login = async(req, res) => {
         // Normalize email
         const normalizedEmail = email.trim().toLowerCase();
 
-        // Validate email format
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-        if (!emailRegex.test(normalizedEmail)) {
+        // Validate email
+        if (!isValidEmail(normalizedEmail)) {
             return res.status(400).json({
                 success: false,
                 message: "Please provide a valid email address",
+            });
+        }
+
+        // Check JWT configuration before login
+        if (!process.env.JWT_SECRET) {
+            console.error("JWT_SECRET is missing");
+            return res.status(500).json({
+                success: false,
+                message: "Server authentication configuration error",
             });
         }
 
@@ -163,7 +178,20 @@ const login = async(req, res) => {
             });
         }
 
-        // Compare password
+        // Check stored password hash
+        if (
+            typeof user.passwordHash !== "string" ||
+            !user.passwordHash
+        ) {
+            console.error("Password hash missing for user:", user._id);
+
+            return res.status(500).json({
+                success: false,
+                message: "Account authentication data is invalid",
+            });
+        }
+
+        // Compare entered password with stored hash
         const isPasswordCorrect = await bcrypt.compare(
             password,
             user.passwordHash
@@ -176,21 +204,21 @@ const login = async(req, res) => {
             });
         }
 
-        // Check JWT secret
-        if (!process.env.JWT_SECRET) {
-            throw new Error("JWT_SECRET is not configured");
-        }
+        // Generate JWT payload
+        const payload = {
+            id: user._id.toString(),
+            role: user.role,
+        };
 
         // Generate JWT token
-        const token = jwt.sign({
-                id: user._id,
-                role: user.role,
-            },
+        const token = jwt.sign(
+            payload,
             process.env.JWT_SECRET, {
                 expiresIn: process.env.JWT_EXPIRES_IN || "1d",
             }
         );
 
+        // Return successful login response
         return res.status(200).json({
             success: true,
             message: "Login successful",
@@ -204,7 +232,8 @@ const login = async(req, res) => {
         });
 
     } catch (error) {
-        console.error("Login error:", error.message);
+        // Detailed server-side debugging
+        console.error("LOGIN ERROR:", error);
 
         return res.status(500).json({
             success: false,
@@ -213,15 +242,16 @@ const login = async(req, res) => {
     }
 };
 
+// ============================================
+// GET CURRENTLY LOGGED-IN USER
+// ============================================
 
-// Get currently logged-in user
 const getMe = async(req, res) => {
     try {
-        // Get user ID from authenticated request
+        // Find authenticated user
         const user = await User.findById(req.user.id)
             .select("-passwordHash");
 
-        // Check whether user exists
         if (!user) {
             return res.status(404).json({
                 success: false,
@@ -229,7 +259,6 @@ const getMe = async(req, res) => {
             });
         }
 
-        // Return authenticated user details
         return res.status(200).json({
             success: true,
             message: "User profile fetched successfully",
@@ -237,7 +266,7 @@ const getMe = async(req, res) => {
         });
 
     } catch (error) {
-        console.error("Get profile error:", error.message);
+        console.error("GET PROFILE ERROR:", error);
 
         return res.status(500).json({
             success: false,
@@ -246,8 +275,10 @@ const getMe = async(req, res) => {
     }
 };
 
+// ============================================
+// EXPORT CONTROLLERS
+// ============================================
 
-// Export authentication controllers
 module.exports = {
     register,
     login,
