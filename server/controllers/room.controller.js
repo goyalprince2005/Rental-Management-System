@@ -6,16 +6,17 @@ const Tenant = require("../models/Tenant");
 const Payment = require("../models/Payment");
 const Maintenance = require("../models/Maintenance");
 
-// Helper: validate MongoDB ObjectId
+// Helper: Validate MongoDB ObjectId
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 
-// Helper: check whether a property belongs to the logged-in owner
+// Helper: Check property ownership
 const findOwnedProperty = async(propertyId, ownerId) => {
     return Property.findOne({
         _id: propertyId,
         owner: ownerId,
     });
 };
+
 
 // 1. Create Room
 const createRoom = async(req, res) => {
@@ -72,7 +73,24 @@ const createRoom = async(req, res) => {
             });
         }
 
-        // Check whether the property belongs to this owner
+        // Validate room status
+        const allowedStatuses = [
+            "available",
+            "occupied",
+            "maintenance",
+        ];
+
+        if (
+            status !== undefined &&
+            !allowedStatuses.includes(status)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid room status.",
+            });
+        }
+
+        // Check property ownership
         const ownedProperty = await findOwnedProperty(
             property,
             req.user.id
@@ -87,18 +105,18 @@ const createRoom = async(req, res) => {
 
         // Create room
         const room = await Room.create({
-            property,
+            property: property,
             roomNumber: roomNumber.trim(),
-            roomType: roomType ? .trim(),
+            roomType: roomType !== undefined ? roomType.trim() : undefined,
             rent: roomRent,
             status: status || "available",
-            description: description ? .trim(),
+            description: description !== undefined ? description.trim() : undefined,
         });
 
         return res.status(201).json({
             success: true,
             message: "Room created successfully.",
-            room,
+            room: room,
         });
 
     } catch (error) {
@@ -139,7 +157,7 @@ const getMyRooms = async(req, res) => {
         return res.status(200).json({
             success: true,
             count: rooms.length,
-            rooms,
+            rooms: rooms,
         });
 
     } catch (error) {
@@ -165,11 +183,10 @@ const getRoomById = async(req, res) => {
             });
         }
 
-        const room = await Room.findById(id)
-            .populate({
-                path: "property",
-                select: "propertyName address owner",
-            });
+        const room = await Room.findById(id).populate({
+            path: "property",
+            select: "propertyName address owner",
+        });
 
         if (!room || !room.property) {
             return res.status(404).json({
@@ -179,9 +196,7 @@ const getRoomById = async(req, res) => {
         }
 
         // Check property ownership
-        if (
-            room.property.owner.toString() !== req.user.id
-        ) {
+        if (room.property.owner.toString() !== req.user.id) {
             return res.status(403).json({
                 success: false,
                 message: "You are not allowed to access this room.",
@@ -190,7 +205,7 @@ const getRoomById = async(req, res) => {
 
         return res.status(200).json({
             success: true,
-            room,
+            room: room,
         });
 
     } catch (error) {
@@ -208,6 +223,7 @@ const getRoomById = async(req, res) => {
 const updateRoom = async(req, res) => {
     try {
         const { id } = req.params;
+
         const {
             roomNumber,
             roomType,
@@ -216,6 +232,7 @@ const updateRoom = async(req, res) => {
             description,
         } = req.body;
 
+        // Validate room ID
         if (!isValidId(id)) {
             return res.status(400).json({
                 success: false,
@@ -236,9 +253,7 @@ const updateRoom = async(req, res) => {
         }
 
         // Check property ownership
-        if (
-            room.property.owner.toString() !== req.user.id
-        ) {
+        if (room.property.owner.toString() !== req.user.id) {
             return res.status(403).json({
                 success: false,
                 message: "You are not allowed to update this room.",
@@ -326,7 +341,7 @@ const updateRoom = async(req, res) => {
         return res.status(200).json({
             success: true,
             message: "Room updated successfully.",
-            room,
+            room: room,
         });
 
     } catch (error) {
@@ -352,6 +367,7 @@ const deleteRoom = async(req, res) => {
     try {
         const { id } = req.params;
 
+        // Validate room ID
         if (!isValidId(id)) {
             return res.status(400).json({
                 success: false,
@@ -372,24 +388,29 @@ const deleteRoom = async(req, res) => {
         }
 
         // Check property ownership
-        if (
-            room.property.owner.toString() !== req.user.id
-        ) {
+        if (room.property.owner.toString() !== req.user.id) {
             return res.status(403).json({
                 success: false,
                 message: "You are not allowed to delete this room.",
             });
         }
 
-        // Prevent deletion if related records exist
-        const [tenantExists, paymentExists, maintenanceExists] =
-        await Promise.all([
+        // Check related records before deletion
+        const [
+            tenantExists,
+            paymentExists,
+            maintenanceExists,
+        ] = await Promise.all([
             Tenant.exists({ room: id }),
             Payment.exists({ room: id }),
             Maintenance.exists({ room: id }),
         ]);
 
-        if (tenantExists || paymentExists || maintenanceExists) {
+        if (
+            tenantExists ||
+            paymentExists ||
+            maintenanceExists
+        ) {
             return res.status(409).json({
                 success: false,
                 message: "Room cannot be deleted because related tenant, payment or maintenance records exist.",
@@ -414,6 +435,7 @@ const deleteRoom = async(req, res) => {
 };
 
 
+// Export controller functions
 module.exports = {
     createRoom,
     getMyRooms,
