@@ -11,6 +11,7 @@ const healthRoutes = require("./routes/health.routes");
 const authRoutes = require("./routes/auth.routes");
 const propertyRoutes = require("./routes/property.routes");
 const roomRoutes = require("./routes/room.routes");
+const tenantRoutes = require("./routes/tenant.routes");
 
 // Create Express application
 const app = express();
@@ -42,6 +43,9 @@ app.use("/api/properties", propertyRoutes);
 // Room management routes
 app.use("/api/rooms", roomRoutes);
 
+// Tenant management routes
+app.use("/api/tenants", tenantRoutes);
+
 // Start server after database connection
 const startServer = async() => {
     try {
@@ -51,6 +55,7 @@ const startServer = async() => {
             console.log(`Server running on port ${PORT}`);
             console.log(`URL: http://localhost:${PORT}`);
         });
+
     } catch (error) {
         console.error("Server startup failed:", error.message);
         process.exit(1);
