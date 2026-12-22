@@ -1,3 +1,4 @@
+\
 const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
@@ -10,10 +11,40 @@ const Property = require("../models/Property");
 // Helper: Validate MongoDB ObjectId
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 
+// Helper: Create an error with HTTP status
+const createError = (status, message) => {
+    const error = new Error(message);
+    error.status = status;
+    return error;
+};
 
-// 1. Create Tenant
+// Helper: Populate tenant information
+const populateTenant = (query) => {
+    return query
+        .populate("user", "name email phone")
+        .populate("room", "roomNumber roomType rent status")
+        .populate("property", "propertyName address");
+};
+
+// Helper: Get properties owned by logged-in owner
+const getOwnerPropertyIds = async(ownerId) => {
+    const properties = await Property.find({
+        owner: ownerId,
+    }).select("_id");
+
+    return properties.map((property) => property._id);
+};
+
+
+// ==================================================
+// 1. CREATE TENANT
+// ==================================================
+
 const createTenant = async(req, res) => {
-    let newUser = null;
+    let temporaryPassword = null;
+    let createdTenant = null;
+
+    const session = await mongoose.startSession();
 
     try {
         const {
@@ -45,9 +76,8 @@ const createTenant = async(req, res) => {
             });
         }
 
-        // Step 2: Normalize and validate email
+        // Step 2: Validate email
         const normalizedEmail = email.trim().toLowerCase();
-
         const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
         if (!emailRegex.test(normalizedEmail)) {
@@ -93,6 +123,7 @@ const createTenant = async(req, res) => {
 
         // Step 5: Validate rent and security deposit
         const parsedRent = Number(rentAmount);
+
         const parsedDeposit =
             securityDeposit === undefined || securityDeposit === "" ?
             0 :
@@ -119,128 +150,136 @@ const createTenant = async(req, res) => {
             });
         }
 
-        // Step 6: Find room and verify property ownership
-        const selectedRoom = await Room.findById(room);
+        // Step 6: Start database transaction
+        await session.withTransaction(async() => {
 
-        if (!selectedRoom) {
-            return res.status(404).json({
-                success: false,
-                message: "Room not found.",
-            });
-        }
+            // Find selected room
+            const selectedRoom = await Room.findById(room).session(session);
 
-        const ownedProperty = await Property.findOne({
-            _id: selectedRoom.property,
-            owner: req.user.id,
-        });
-
-        if (!ownedProperty) {
-            return res.status(403).json({
-                success: false,
-                message: "You cannot assign a tenant to this property.",
-            });
-        }
-
-        // Step 7: Check room availability
-        if (selectedRoom.status !== "available") {
-            return res.status(409).json({
-                success: false,
-                message: "This room is not available for tenant assignment.",
-            });
-        }
-
-        // Step 8: Find or create tenant User account
-        let tenantUser = await User.findOne({
-            email: normalizedEmail,
-        });
-
-        let temporaryPassword = null;
-
-        if (tenantUser) {
-            // Never link an owner account as a tenant
-            if (tenantUser.role !== "tenant") {
-                return res.status(409).json({
-                    success: false,
-                    message: "This email already belongs to a non-tenant account.",
-                });
+            if (!selectedRoom) {
+                throw createError(404, "Room not found.");
             }
 
-            // Check whether this user already has an active tenancy
-            const existingActiveTenant = await Tenant.findOne({
+            // Verify property ownership
+            const ownedProperty = await Property.findOne({
+                _id: selectedRoom.property,
+                owner: req.user.id,
+            }).session(session);
+
+            if (!ownedProperty) {
+                throw createError(
+                    403,
+                    "You cannot assign a tenant to this property."
+                );
+            }
+
+            // Check room availability
+            if (selectedRoom.status !== "available") {
+                throw createError(
+                    409,
+                    "This room is not available for tenant assignment."
+                );
+            }
+
+            // Step 7: Find or create tenant account
+            let tenantUser = await User.findOne({
+                email: normalizedEmail,
+            }).session(session);
+
+            if (tenantUser) {
+
+                if (tenantUser.role !== "tenant") {
+                    throw createError(
+                        409,
+                        "This email already belongs to a non-tenant account."
+                    );
+                }
+
+                const existingActiveTenant = await Tenant.findOne({
+                    user: tenantUser._id,
+                    status: "active",
+                }).session(session);
+
+                if (existingActiveTenant) {
+                    throw createError(
+                        409,
+                        "This user already has an active tenancy."
+                    );
+                }
+
+            } else {
+
+                // Generate temporary password
+                temporaryPassword = crypto.randomBytes(12).toString("hex");
+
+                const passwordHash = await bcrypt.hash(
+                    temporaryPassword,
+                    12
+                );
+
+                const users = await User.create(
+                    [{
+                        name: name.trim(),
+                        email: normalizedEmail,
+                        passwordHash,
+                        phone: phone ? phone.trim() : undefined,
+                        role: "tenant",
+                    }], { session }
+                );
+
+                tenantUser = users[0];
+            }
+
+            // Step 8: Create tenant record
+            const tenantData = {
                 user: tenantUser._id,
+                room: selectedRoom._id,
+                property: selectedRoom.property,
+                moveInDate: parsedMoveInDate,
+                securityDeposit: parsedDeposit,
+                rentAmount: parsedRent,
                 status: "active",
-            });
+            };
 
-            if (existingActiveTenant) {
-                return res.status(409).json({
-                    success: false,
-                    message: "This user already has an active tenancy.",
-                });
+            if (parsedMoveOutDate) {
+                tenantData.moveOutDate = parsedMoveOutDate;
             }
 
-        } else {
-            // Generate a random temporary password
-            temporaryPassword = crypto.randomBytes(12).toString("hex");
-
-            const passwordHash = await bcrypt.hash(
-                temporaryPassword,
-                12
+            const tenants = await Tenant.create(
+                [tenantData], { session }
             );
 
-            newUser = await User.create({
-                name: name.trim(),
-                email: normalizedEmail,
-                passwordHash,
-                phone: phone ? phone.trim() : undefined,
-                role: "tenant",
-            });
+            createdTenant = tenants[0];
 
-            tenantUser = newUser;
-        }
+            // Step 9: Update room status
+            selectedRoom.status = "occupied";
+            await selectedRoom.save({ session });
 
-        // Step 9: Create Tenant record
-        const tenantData = {
-            user: tenantUser._id,
-            room: selectedRoom._id,
-            property: selectedRoom.property,
-            moveInDate: parsedMoveInDate,
-            securityDeposit: parsedDeposit,
-            rentAmount: parsedRent,
-            status: "active",
-        };
+        });
 
-        if (parsedMoveOutDate) {
-            tenantData.moveOutDate = parsedMoveOutDate;
-        }
+        // Step 10: Return success response
+        const tenantUser = await User.findById(createdTenant.user)
+            .select("name email phone");
 
-        const tenant = await Tenant.create(tenantData);
-
-        // Step 10: Update room status
-        selectedRoom.status = "occupied";
-        await selectedRoom.save();
-
-        // Step 11: Return success response
         const response = {
             success: true,
             message: "Tenant created and room assigned successfully.",
             tenant: {
-                id: tenant._id,
+                id: createdTenant._id,
                 user: tenantUser._id,
                 name: tenantUser.name,
                 email: tenantUser.email,
                 phone: tenantUser.phone,
-                room: tenant.room,
-                property: tenant.property,
-                moveInDate: tenant.moveInDate,
-                moveOutDate: tenant.moveOutDate,
-                rentAmount: tenant.rentAmount,
-                securityDeposit: tenant.securityDeposit,
-                status: tenant.status,
+                room: createdTenant.room,
+                property: createdTenant.property,
+                moveInDate: createdTenant.moveInDate,
+                moveOutDate: createdTenant.moveOutDate,
+                rentAmount: createdTenant.rentAmount,
+                securityDeposit: createdTenant.securityDeposit,
+                status: createdTenant.status,
             },
         };
 
-        // Only return the generated password for a newly created account.
-        // This is a temporary delivery mechanism until email invitations exist.
         if (temporaryPassword) {
             response.temporaryPassword = temporaryPassword;
             response.message =
@@ -250,9 +289,14 @@ const createTenant = async(req, res) => {
         return res.status(201).json(response);
 
     } catch (error) {
-        // Remove newly created user if tenant creation failed
-        if (newUser) {
-            await User.deleteOne({ _id: newUser._id }).catch(() => {});
+
+        console.error("CREATE TENANT ERROR:", error.message);
+
+        if (error.status) {
+            return res.status(error.status).json({
+                success: false,
+                message: error.message,
+            });
         }
 
         if (error.code === 11000) {
@@ -262,17 +306,396 @@ const createTenant = async(req, res) => {
             });
         }
 
-        console.error("CREATE TENANT ERROR:", error);
-
         return res.status(500).json({
             success: false,
             message: "Failed to create tenant.",
+        });
+
+    } finally {
+        await session.endSession();
+    }
+};
+
+
+// ==================================================
+// 2. GET ALL TENANTS OF LOGGED-IN OWNER
+// ==================================================
+
+const getMyTenants = async(req, res) => {
+    try {
+        const propertyIds = await getOwnerPropertyIds(req.user.id);
+
+        const tenants = await populateTenant(
+            Tenant.find({
+                property: { $in: propertyIds },
+            })
+        ).sort({ createdAt: -1 });
+
+        return res.status(200).json({
+            success: true,
+            count: tenants.length,
+            tenants,
+        });
+
+    } catch (error) {
+        console.error("GET TENANTS ERROR:", error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch tenants.",
         });
     }
 };
 
 
-// Export controller
+// ==================================================
+// 3. GET SINGLE TENANT BY ID
+// ==================================================
+
+const getTenantById = async(req, res) => {
+    try {
+        const { id } = req.params;
+
+        if (!isValidId(id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid tenant ID.",
+            });
+        }
+
+        const propertyIds = await getOwnerPropertyIds(req.user.id);
+
+        const tenant = await populateTenant(
+            Tenant.findOne({
+                _id: id,
+                property: { $in: propertyIds },
+            })
+        );
+
+        if (!tenant) {
+            return res.status(404).json({
+                success: false,
+                message: "Tenant not found.",
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            tenant,
+        });
+
+    } catch (error) {
+        console.error("GET TENANT ERROR:", error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch tenant details.",
+        });
+    }
+};
+
+
+// ==================================================
+// 4. UPDATE TENANT
+// ==================================================
+
+const updateTenant = async(req, res) => {
+    try {
+        const { id } = req.params;
+
+        if (!isValidId(id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid tenant ID.",
+            });
+        }
+
+        const propertyIds = await getOwnerPropertyIds(req.user.id);
+
+        const tenant = await Tenant.findOne({
+            _id: id,
+            property: { $in: propertyIds },
+        });
+
+        if (!tenant) {
+            return res.status(404).json({
+                success: false,
+                message: "Tenant not found.",
+            });
+        }
+
+        if (tenant.status !== "active") {
+            return res.status(400).json({
+                success: false,
+                message: "Inactive tenant details cannot be updated.",
+            });
+        }
+
+        const {
+            name,
+            email,
+            phone,
+            moveInDate,
+            moveOutDate,
+            securityDeposit,
+            rentAmount,
+        } = req.body;
+
+        // Update tenant account details
+        const tenantUser = await User.findById(tenant.user);
+
+        if (!tenantUser || tenantUser.role !== "tenant") {
+            return res.status(404).json({
+                success: false,
+                message: "Tenant user account not found.",
+            });
+        }
+
+        if (name !== undefined) {
+            if (typeof name !== "string" || !name.trim()) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Name must be a valid non-empty string.",
+                });
+            }
+
+            tenantUser.name = name.trim();
+        }
+
+        if (email !== undefined) {
+            if (typeof email !== "string" || !email.trim()) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Email must be a valid string.",
+                });
+            }
+
+            const normalizedEmail = email.trim().toLowerCase();
+            const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+            if (!emailRegex.test(normalizedEmail)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Please provide a valid email address.",
+                });
+            }
+
+            const existingUser = await User.findOne({
+                email: normalizedEmail,
+                _id: { $ne: tenantUser._id },
+            });
+
+            if (existingUser) {
+                return res.status(409).json({
+                    success: false,
+                    message: "This email is already registered.",
+                });
+            }
+
+            tenantUser.email = normalizedEmail;
+        }
+
+        if (phone !== undefined) {
+            if (typeof phone !== "string") {
+                return res.status(400).json({
+                    success: false,
+                    message: "Phone number must be a string.",
+                });
+            }
+
+            tenantUser.phone = phone.trim();
+        }
+
+        // Validate and update move-in date
+        let updatedMoveInDate = tenant.moveInDate;
+
+        if (moveInDate !== undefined) {
+            updatedMoveInDate = new Date(moveInDate);
+
+            if (Number.isNaN(updatedMoveInDate.getTime())) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid move-in date.",
+                });
+            }
+
+            tenant.moveInDate = updatedMoveInDate;
+        }
+
+        // Validate and update move-out date
+        if (moveOutDate !== undefined) {
+            if (moveOutDate === null || moveOutDate === "") {
+                tenant.moveOutDate = undefined;
+            } else {
+                const parsedDate = new Date(moveOutDate);
+
+                if (
+                    Number.isNaN(parsedDate.getTime()) ||
+                    parsedDate <= updatedMoveInDate
+                ) {
+                    return res.status(400).json({
+                        success: false,
+                        message: "Move-out date must be after move-in date.",
+                    });
+                }
+
+                tenant.moveOutDate = parsedDate;
+            }
+        } else if (
+            tenant.moveOutDate &&
+            tenant.moveOutDate <= updatedMoveInDate
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Move-out date must be after move-in date.",
+            });
+        }
+
+        // Update rent amount
+        if (rentAmount !== undefined) {
+            const parsedRent = Number(rentAmount);
+
+            if (!Number.isFinite(parsedRent) || parsedRent < 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Rent amount must be a valid non-negative number.",
+                });
+            }
+
+            tenant.rentAmount = parsedRent;
+        }
+
+        // Update security deposit
+        if (securityDeposit !== undefined) {
+            const parsedDeposit = Number(securityDeposit);
+
+            if (!Number.isFinite(parsedDeposit) || parsedDeposit < 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Security deposit must be a valid non-negative number.",
+                });
+            }
+
+            tenant.securityDeposit = parsedDeposit;
+        }
+
+        await tenantUser.save();
+        await tenant.save();
+
+        const updatedTenant = await populateTenant(
+            Tenant.findById(tenant._id)
+        );
+
+        return res.status(200).json({
+            success: true,
+            message: "Tenant updated successfully.",
+            tenant: updatedTenant,
+        });
+
+    } catch (error) {
+        console.error("UPDATE TENANT ERROR:", error.message);
+
+        if (error.code === 11000) {
+            return res.status(409).json({
+                success: false,
+                message: "This email is already registered.",
+            });
+        }
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to update tenant.",
+        });
+    }
+};
+
+
+// ==================================================
+// 5. DELETE TENANT (SOFT DELETE / MOVE OUT)
+// ==================================================
+
+const deleteTenant = async(req, res) => {
+    try {
+        const { id } = req.params;
+
+        if (!isValidId(id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid tenant ID.",
+            });
+        }
+
+        const propertyIds = await getOwnerPropertyIds(req.user.id);
+
+        const tenant = await Tenant.findOne({
+            _id: id,
+            property: { $in: propertyIds },
+        });
+
+        if (!tenant) {
+            return res.status(404).json({
+                success: false,
+                message: "Tenant not found.",
+            });
+        }
+
+        if (tenant.status === "inactive") {
+            return res.status(409).json({
+                success: false,
+                message: "Tenant is already inactive.",
+            });
+        }
+
+        // Deactivate tenant instead of permanently deleting record
+        tenant.status = "inactive";
+
+        if (!tenant.moveOutDate) {
+            tenant.moveOutDate = new Date();
+        }
+
+        await tenant.save();
+
+        // Update room status
+        const room = await Room.findById(tenant.room);
+
+        if (room && room.status === "occupied") {
+            const anotherActiveTenant = await Tenant.exists({
+                room: tenant.room,
+                status: "active",
+            });
+
+            if (!anotherActiveTenant) {
+                room.status = "available";
+                await room.save();
+            }
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: "Tenant moved out and deactivated successfully.",
+            tenantId: tenant._id,
+            status: tenant.status,
+        });
+
+    } catch (error) {
+        console.error("DELETE TENANT ERROR:", error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to deactivate tenant.",
+        });
+    }
+};
+
+
+// ==================================================
+// EXPORT ALL TENANT CONTROLLERS
+// ==================================================
+
 module.exports = {
     createTenant,
+    getMyTenants,
+    getTenantById,
+    updateTenant,
+    deleteTenant,
 };
