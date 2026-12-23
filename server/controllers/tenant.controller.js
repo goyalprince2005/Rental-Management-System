@@ -1,3 +1,4 @@
+
 const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
@@ -7,17 +8,21 @@ const Tenant = require("../models/Tenant");
 const Room = require("../models/Room");
 const Property = require("../models/Property");
 
-// Helper: Validate MongoDB ObjectId
+// ==================================================
+// HELPER FUNCTIONS
+// ==================================================
+
+// Validate MongoDB ObjectId
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 
-// Helper: Create an error with HTTP status
+// Create error with HTTP status
 const createError = (status, message) => {
     const error = new Error(message);
     error.status = status;
     return error;
 };
 
-// Helper: Populate tenant information
+// Populate tenant information
 const populateTenant = (query) => {
     return query
         .populate("user", "name email phone")
@@ -25,8 +30,8 @@ const populateTenant = (query) => {
         .populate("property", "propertyName address");
 };
 
-// Helper: Get properties owned by logged-in owner
-const getOwnerPropertyIds = async(ownerId) => {
+// Get properties owned by logged-in owner
+const getOwnerPropertyIds = async (ownerId) => {
     const properties = await Property.find({
         owner: ownerId,
     }).select("_id");
@@ -39,7 +44,7 @@ const getOwnerPropertyIds = async(ownerId) => {
 // 1. CREATE TENANT
 // ==================================================
 
-const createTenant = async(req, res) => {
+const createTenant = async (req, res) => {
     let temporaryPassword = null;
     let createdTenant = null;
 
@@ -75,7 +80,7 @@ const createTenant = async(req, res) => {
             });
         }
 
-        // Step 2: Validate email
+        // Step 2: Normalize and validate email
         const normalizedEmail = email.trim().toLowerCase();
         const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -106,7 +111,11 @@ const createTenant = async(req, res) => {
 
         let parsedMoveOutDate;
 
-        if (moveOutDate !== undefined && moveOutDate !== null && moveOutDate !== "") {
+        if (
+            moveOutDate !== undefined &&
+            moveOutDate !== null &&
+            moveOutDate !== ""
+        ) {
             parsedMoveOutDate = new Date(moveOutDate);
 
             if (
@@ -124,9 +133,9 @@ const createTenant = async(req, res) => {
         const parsedRent = Number(rentAmount);
 
         const parsedDeposit =
-            securityDeposit === undefined || securityDeposit === "" ?
-            0 :
-            Number(securityDeposit);
+            securityDeposit === undefined || securityDeposit === ""
+                ? 0
+                : Number(securityDeposit);
 
         if (!Number.isFinite(parsedRent) || parsedRent < 0) {
             return res.status(400).json({
@@ -150,7 +159,7 @@ const createTenant = async(req, res) => {
         }
 
         // Step 6: Start database transaction
-        await session.withTransaction(async() => {
+        await session.withTransaction(async () => {
 
             // Find selected room
             const selectedRoom = await Room.findById(room).session(session);
@@ -186,7 +195,6 @@ const createTenant = async(req, res) => {
             }).session(session);
 
             if (tenantUser) {
-
                 if (tenantUser.role !== "tenant") {
                     throw createError(
                         409,
@@ -205,9 +213,7 @@ const createTenant = async(req, res) => {
                         "This user already has an active tenancy."
                     );
                 }
-
             } else {
-
                 // Generate temporary password
                 temporaryPassword = crypto.randomBytes(12).toString("hex");
 
@@ -223,7 +229,8 @@ const createTenant = async(req, res) => {
                         passwordHash,
                         phone: phone ? phone.trim() : undefined,
                         role: "tenant",
-                    }], { session }
+                    }],
+                    { session }
                 );
 
                 tenantUser = users[0];
@@ -245,7 +252,8 @@ const createTenant = async(req, res) => {
             }
 
             const tenants = await Tenant.create(
-                [tenantData], { session }
+                [tenantData],
+                { session }
             );
 
             createdTenant = tenants[0];
@@ -253,7 +261,6 @@ const createTenant = async(req, res) => {
             // Step 9: Update room status
             selectedRoom.status = "occupied";
             await selectedRoom.save({ session });
-
         });
 
         // Step 10: Return success response
@@ -288,7 +295,6 @@ const createTenant = async(req, res) => {
         return res.status(201).json(response);
 
     } catch (error) {
-
         console.error("CREATE TENANT ERROR:", error.message);
 
         if (error.status) {
@@ -317,10 +323,10 @@ const createTenant = async(req, res) => {
 
 
 // ==================================================
-// 2. GET ALL TENANTS OF LOGGED-IN OWNER
+// 2. GET ALL TENANTS
 // ==================================================
 
-const getMyTenants = async(req, res) => {
+const getMyTenants = async (req, res) => {
     try {
         const propertyIds = await getOwnerPropertyIds(req.user.id);
 
@@ -348,10 +354,10 @@ const getMyTenants = async(req, res) => {
 
 
 // ==================================================
-// 3. GET SINGLE TENANT BY ID
+// 3. GET TENANT BY ID
 // ==================================================
 
-const getTenantById = async(req, res) => {
+const getTenantById = async (req, res) => {
     try {
         const { id } = req.params;
 
@@ -398,7 +404,7 @@ const getTenantById = async(req, res) => {
 // 4. UPDATE TENANT
 // ==================================================
 
-const updateTenant = async(req, res) => {
+const updateTenant = async (req, res) => {
     try {
         const { id } = req.params;
 
@@ -440,7 +446,7 @@ const updateTenant = async(req, res) => {
             rentAmount,
         } = req.body;
 
-        // Update tenant account details
+        // Find tenant user account
         const tenantUser = await User.findById(tenant.user);
 
         if (!tenantUser || tenantUser.role !== "tenant") {
@@ -450,6 +456,7 @@ const updateTenant = async(req, res) => {
             });
         }
 
+        // Update name
         if (name !== undefined) {
             if (typeof name !== "string" || !name.trim()) {
                 return res.status(400).json({
@@ -461,6 +468,7 @@ const updateTenant = async(req, res) => {
             tenantUser.name = name.trim();
         }
 
+        // Update email
         if (email !== undefined) {
             if (typeof email !== "string" || !email.trim()) {
                 return res.status(400).json({
@@ -494,6 +502,7 @@ const updateTenant = async(req, res) => {
             tenantUser.email = normalizedEmail;
         }
 
+        // Update phone
         if (phone !== undefined) {
             if (typeof phone !== "string") {
                 return res.status(400).json({
@@ -505,7 +514,7 @@ const updateTenant = async(req, res) => {
             tenantUser.phone = phone.trim();
         }
 
-        // Validate and update move-in date
+        // Update move-in date
         let updatedMoveInDate = tenant.moveInDate;
 
         if (moveInDate !== undefined) {
@@ -521,7 +530,7 @@ const updateTenant = async(req, res) => {
             tenant.moveInDate = updatedMoveInDate;
         }
 
-        // Validate and update move-out date
+        // Update move-out date
         if (moveOutDate !== undefined) {
             if (moveOutDate === null || moveOutDate === "") {
                 tenant.moveOutDate = undefined;
@@ -610,13 +619,14 @@ const updateTenant = async(req, res) => {
 
 
 // ==================================================
-// 5. DELETE TENANT (SOFT DELETE / MOVE OUT)
+// 5. DELETE TENANT / MOVE OUT
 // ==================================================
 
-const deleteTenant = async(req, res) => {
+const deleteTenant = async (req, res) => {
     try {
         const { id } = req.params;
 
+        // Step 1: Validate tenant ID
         if (!isValidId(id)) {
             return res.status(400).json({
                 success: false,
@@ -624,6 +634,7 @@ const deleteTenant = async(req, res) => {
             });
         }
 
+        // Step 2: Verify owner property access
         const propertyIds = await getOwnerPropertyIds(req.user.id);
 
         const tenant = await Tenant.findOne({
@@ -638,6 +649,7 @@ const deleteTenant = async(req, res) => {
             });
         }
 
+        // Step 3: Check tenant status
         if (tenant.status === "inactive") {
             return res.status(409).json({
                 success: false,
@@ -645,16 +657,23 @@ const deleteTenant = async(req, res) => {
             });
         }
 
-        // Deactivate tenant instead of permanently deleting record
+        // Step 4: Deactivate tenant
         tenant.status = "inactive";
 
+        // IMPORTANT:
+        // Move-out date must be later than move-in date.
+        // If move-in is in the future, do not set move-out date.
         if (!tenant.moveOutDate) {
-            tenant.moveOutDate = new Date();
+            const currentDate = new Date();
+
+            if (currentDate > tenant.moveInDate) {
+                tenant.moveOutDate = currentDate;
+            }
         }
 
         await tenant.save();
 
-        // Update room status
+        // Step 5: Update room status
         const room = await Room.findById(tenant.room);
 
         if (room && room.status === "occupied") {
@@ -669,6 +688,7 @@ const deleteTenant = async(req, res) => {
             }
         }
 
+        // Step 6: Return success response
         return res.status(200).json({
             success: true,
             message: "Tenant moved out and deactivated successfully.",
@@ -677,7 +697,7 @@ const deleteTenant = async(req, res) => {
         });
 
     } catch (error) {
-        console.error("DELETE TENANT ERROR:", error.message);
+        console.error("DELETE TENANT ERROR:", error);
 
         return res.status(500).json({
             success: false,
