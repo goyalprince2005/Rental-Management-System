@@ -14,6 +14,7 @@ const roomRoutes = require("./routes/room.routes");
 const tenantRoutes = require("./routes/tenant.routes");
 const paymentRoutes = require("./routes/payment.routes");
 const maintenanceRoutes = require("./routes/maintenance.routes");
+const documentRoutes = require("./routes/document.routes");
 
 // Create Express application
 const app = express();
@@ -53,6 +54,9 @@ app.use("/api/payments", paymentRoutes);
 
 // Maintenance management routes
 app.use("/api/maintenance", maintenanceRoutes);
+
+// Document management routes
+app.use("/api/documents", documentRoutes);
 
 // Start server after database connection
 const startServer = async() => {

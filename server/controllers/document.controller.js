@@ -15,6 +15,7 @@ const populateDocument = (query) => {
         .populate("uploadedBy", "name email role");
 };
 
+
 // 1. Upload Document
 // Tenant can upload a document for their active tenancy
 const uploadDocument = async(req, res) => {
@@ -171,9 +172,12 @@ const getDocumentById = async(req, res) => {
             });
         }
 
+        // Tenant authorization
         if (req.user.role === "tenant") {
             const tenant = await Tenant.findOne({
-                _id: document.tenant ? ._id,
+                _id: document.tenant ?
+                    document.tenant._id :
+                    null,
                 user: req.user.id,
             });
 
@@ -183,9 +187,14 @@ const getDocumentById = async(req, res) => {
                     message: "You are not authorized to access this document",
                 });
             }
-        } else if (req.user.role === "owner") {
+        }
+
+        // Owner authorization
+        else if (req.user.role === "owner") {
             const property = await Property.findOne({
-                _id: document.property ? ._id,
+                _id: document.property ?
+                    document.property._id :
+                    null,
                 owner: req.user.id,
             });
 
@@ -196,6 +205,7 @@ const getDocumentById = async(req, res) => {
                 });
             }
         }
+
 
         return res.status(200).json({
             success: true,
@@ -355,6 +365,7 @@ const deleteDocument = async(req, res) => {
 };
 
 
+// Export controller functions
 module.exports = {
     uploadDocument,
     getMyDocuments,
